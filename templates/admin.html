@@ -17,7 +17,7 @@
   input[type=text], input[type=url], input[type=number] { width: 100%; padding: 9px 10px; border: 1px solid #cbd5e1;
     border-radius: 6px; font-size: 14px; }
   .row { display: grid; gap: 12px; align-items: end; }
-  .row.add { grid-template-columns: 1.2fr 2.5fr 110px auto; }
+  .row.add { grid-template-columns: 1.2fr 2.5fr 100px 100px auto; }
   .row.city { grid-template-columns: 1fr auto; }
   button { padding: 9px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 14px; cursor: pointer; }
   button:hover { background: #1d4ed8; }
@@ -38,6 +38,13 @@
   #toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 16px;
     border-radius: 8px; opacity: 0; transition: opacity .3s; pointer-events: none; }
   #toast.show { opacity: 1; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; align-items: end; }
+  .range { display: flex; align-items: center; gap: 8px; }
+  .range input[type=range] { flex: 1; }
+  .range output { width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-size: 14px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #0f172a; margin: 0; }
+  h3 { font-size: 14px; margin: 18px 0 8px; color: #334155; }
   .note { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
 </style>
 </head>
@@ -55,6 +62,7 @@
       <div><label>Nome</label><input type="text" id="newName" placeholder="Ex.: Notícias da cidade"></div>
       <div><label>Endereço (URL)</label><input type="text" id="newUrl" placeholder="https://..." required></div>
       <div><label>Tempo (seg.)</label><input type="number" id="newDuration" value="30" min="5"></div>
+      <div><label>Zoom (%)</label><input type="number" id="newZoom" value="100" min="25" max="300" step="5"></div>
       <div><button type="submit">Adicionar</button></div>
     </form>
   </section>
@@ -62,13 +70,39 @@
   <section class="card">
     <h2>Sites em exibição</h2>
     <table>
-      <thead><tr><th></th><th>Nome</th><th>URL</th><th>Tempo (s)</th><th>Ativo</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Nome</th><th>URL</th><th>Tempo (s)</th><th title="Aproxima ou afasta o conteúdo do site">Zoom (%)</th><th>Ativo</th><th></th></tr></thead>
       <tbody id="sites"></tbody>
     </table>
     <div class="muted total" id="total"></div>
     <p class="note">⚠️ Alguns sites (ex.: Google, YouTube comum, Facebook, Instagram, muitos portais de notícia) bloqueiam
       a exibição dentro de outras páginas e aparecerão em branco. Para vídeos do YouTube use o link
       <b>https://www.youtube.com/embed/ID_DO_VIDEO?autoplay=1&amp;mute=1</b>. Use “Testar” para conferir.</p>
+  </section>
+
+  <section class="card">
+    <h2>Tamanho e ajuste da tela</h2>
+    <p class="muted" style="margin-top:0">Se a TV estiver cortando as bordas, ligue o <b>modo de ajuste</b> e aumente as
+      margens até ver a moldura vermelha inteira na TV. As mudanças aparecem na TV em até 10 segundos.</p>
+    <label class="check"><input type="checkbox" id="d_guide"> Mostrar moldura de ajuste na TV</label>
+    <h3>Margens (% da tela)</h3>
+    <div class="grid4">
+      <div><label>Em cima</label><div class="range"><input type="range" id="d_margin_top" min="0" max="20" step="0.5"><output></output></div></div>
+      <div><label>Embaixo</label><div class="range"><input type="range" id="d_margin_bottom" min="0" max="20" step="0.5"><output></output></div></div>
+      <div><label>Esquerda</label><div class="range"><input type="range" id="d_margin_left" min="0" max="20" step="0.5"><output></output></div></div>
+      <div><label>Direita</label><div class="range"><input type="range" id="d_margin_right" min="0" max="20" step="0.5"><output></output></div></div>
+    </div>
+    <h3>Barra de informações</h3>
+    <div class="grid3">
+      <div><label>Altura (% da tela) — o texto acompanha</label><div class="range"><input type="range" id="d_bar_height" min="6" max="30" step="0.5"><output></output></div></div>
+      <div><label>Posição</label>
+        <select id="d_bar_position" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px">
+          <option value="bottom">Embaixo</option><option value="top">Em cima</option></select></div>
+      <div>
+        <label class="check"><input type="checkbox" id="d_show_forecast"> Mostrar previsão dos próximos dias</label>
+        <label class="check"><input type="checkbox" id="d_show_seconds"> Mostrar segundos no relógio</label>
+      </div>
+    </div>
+    <br><button type="button" class="ghost" id="resetDisplay">Restaurar padrão</button>
   </section>
 
   <section class="card">
@@ -111,6 +145,7 @@ function fmt(sec) { const m = Math.floor(sec / 60), s = sec % 60; return m ? `${
 function render() {
   $("title").value = cfg.title || "";
   $("currentCity").textContent = cfg.city.name;
+  renderDisplay();
   const tb = $("sites");
   tb.innerHTML = cfg.sites.map((s, i) => `
     <tr data-id="${s.id}" class="${s.active ? "" : "inactive"}">
@@ -121,16 +156,46 @@ function render() {
       <td><input type="text" data-f="name" value="${esc(s.name)}"></td>
       <td><input type="text" data-f="url" value="${esc(s.url)}"></td>
       <td class="num"><input type="number" data-f="duration" min="5" value="${s.duration}"></td>
+      <td class="num"><input type="number" data-f="zoom" min="25" max="300" step="5" value="${s.zoom || 100}"></td>
       <td class="act"><input type="checkbox" data-f="active" ${s.active ? "checked" : ""}></td>
       <td class="ops">
         <button class="ghost sm" data-op="test">Testar</button>
         <button class="danger sm" data-op="del">Excluir</button>
       </td>
-    </tr>`).join("") || `<tr><td colspan="6" class="muted">Nenhum site cadastrado.</td></tr>`;
+    </tr>`).join("") || `<tr><td colspan="7" class="muted">Nenhum site cadastrado.</td></tr>`;
   const act = cfg.sites.filter(s => s.active);
   const total = act.reduce((a, s) => a + s.duration, 0);
   $("total").textContent = `${act.length} site(s) ativo(s) · ciclo completo: ${fmt(total)}`;
 }
+
+const DKEYS = ["margin_top", "margin_bottom", "margin_left", "margin_right", "bar_height"];
+const DCHECKS = ["guide", "show_forecast", "show_seconds"];
+function renderDisplay() {
+  const d = cfg.display;
+  DKEYS.forEach(k => { const el = $("d_" + k); el.value = d[k]; el.nextElementSibling.textContent = d[k] + "%"; });
+  DCHECKS.forEach(k => $("d_" + k).checked = !!d[k]);
+  $("d_bar_position").value = d.bar_position;
+}
+let dTimer = null;
+function saveDisplay(now) {
+  const d = {};
+  DKEYS.forEach(k => d[k] = parseFloat($("d_" + k).value));
+  DCHECKS.forEach(k => d[k] = $("d_" + k).checked);
+  d.bar_position = $("d_bar_position").value;
+  clearTimeout(dTimer);
+  dTimer = setTimeout(async () => {
+    cfg = await api("POST", "/api/settings", { display: d }); renderDisplay(); toast("Ajuste salvo ✔");
+  }, now ? 0 : 400);
+}
+DKEYS.forEach(k => $("d_" + k).addEventListener("input", e => {
+  e.target.nextElementSibling.textContent = e.target.value + "%"; saveDisplay();
+}));
+[...DCHECKS, "bar_position"].forEach(k => $("d_" + k).addEventListener("change", () => saveDisplay(true)));
+$("resetDisplay").addEventListener("click", async () => {
+  cfg = await api("POST", "/api/settings", { display: { margin_top: 0, margin_bottom: 0, margin_left: 0,
+    margin_right: 0, bar_height: 13, bar_position: "bottom", show_forecast: true, show_seconds: true, guide: false } });
+  renderDisplay(); toast("Padrão restaurado ✔");
+});
 
 async function reload() { cfg = await api("GET", "/api/config"); render(); }
 
@@ -167,8 +232,8 @@ $("addForm").addEventListener("submit", async e => {
   e.preventDefault();
   try {
     await api("POST", "/api/sites", { name: $("newName").value, url: $("newUrl").value,
-      duration: $("newDuration").value, active: true });
-    $("newName").value = ""; $("newUrl").value = ""; $("newDuration").value = 30;
+      duration: $("newDuration").value, zoom: $("newZoom").value, active: true });
+    $("newName").value = ""; $("newUrl").value = ""; $("newDuration").value = 30; $("newZoom").value = 100;
     toast("Site adicionado ✔"); reload();
   } catch (err) { toast(err.message); }
 });

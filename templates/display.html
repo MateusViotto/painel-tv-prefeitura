@@ -6,89 +6,171 @@
 <title>Painel TV</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1220;
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000;
     font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #fff; cursor: none; }
 
-  #stage { position: absolute; top: 0; left: 0; right: 0; bottom: 13vh; background: #fff; }
-  #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
-    opacity: 0; transition: opacity .8s ease; background: #fff; }
+  /* --u = 1/13 da altura da barra: todos os textos da barra escalam com ela */
+  #screen { position: absolute; inset: 0; overflow: hidden; background: #0b1220;
+    --bar: 13%; --u: 1vh; display: flex; flex-direction: column; }
+  #screen.top { flex-direction: column-reverse; }
+
+  #stageWrap { position: relative; flex: 1; min-height: 0; }
+  #stage { position: absolute; inset: 0; background: #fff; overflow: hidden; }
+  #stage iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0;
+    opacity: 0; transition: opacity .8s ease; background: #fff; transform-origin: 0 0; }
   #stage iframe.visible { opacity: 1; }
 
   #empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
-    flex-direction: column; gap: 1vh; background: #0b1220; color: #9fb3d1; font-size: 3vh; text-align: center; }
+    flex-direction: column; gap: calc(var(--u) * 1); background: #0b1220; color: #9fb3d1;
+    font-size: calc(var(--u) * 3); text-align: center; }
 
-  #progress { position: absolute; left: 0; bottom: 13vh; height: .6vh; width: 0;
+  #progress { position: absolute; left: 0; bottom: 0; height: calc(var(--u) * .6); width: 0;
     background: linear-gradient(90deg, #38bdf8, #22c55e); z-index: 5; }
+  #screen.top #progress { bottom: auto; top: 0; }
 
-  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 13vh;
-    background: linear-gradient(180deg, #13213b, #0b1220); display: flex; align-items: center;
-    padding: 0 2.5vw; gap: 2.5vw; border-top: 1px solid #1f3256; }
+  #bar { height: var(--bar); flex: none; background: linear-gradient(180deg, #13213b, #0b1220);
+    display: flex; align-items: center; padding: 0 calc(var(--u) * 4); gap: calc(var(--u) * 4);
+    border-top: 1px solid #1f3256; overflow: hidden; }
+  #screen.top #bar { border-top: 0; border-bottom: 1px solid #1f3256; }
 
-  .block { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
-  #clock { font-size: 7vh; font-weight: 700; letter-spacing: .1vw; font-variant-numeric: tabular-nums; line-height: 1; }
-  #clock .sec { font-size: 3.5vh; color: #7dd3fc; margin-left: .3vw; }
-  #date { font-size: 2.6vh; color: #cbd5e1; text-transform: capitalize; }
-  #title { font-size: 2.2vh; color: #7dd3fc; font-weight: 600; text-transform: uppercase; letter-spacing: .15vw; }
-  #siteName { font-size: 2.6vh; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; max-width: 28vw; }
-  .sep { width: 1px; height: 8vh; background: #1f3256; }
-  .spacer { flex: 1; }
+  .block { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; min-width: 0; }
+  #clock { font-size: calc(var(--u) * 7); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  #clock .sec { font-size: calc(var(--u) * 3.5); color: #7dd3fc; margin-left: calc(var(--u) * .4); }
+  #date { font-size: calc(var(--u) * 2.6); color: #cbd5e1; text-transform: capitalize; }
+  #title { font-size: calc(var(--u) * 2.2); color: #7dd3fc; font-weight: 600; text-transform: uppercase;
+    letter-spacing: calc(var(--u) * .25); overflow: hidden; text-overflow: ellipsis; }
+  #siteName { font-size: calc(var(--u) * 2.6); color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; }
+  #info { flex: 1 1 auto; }
+  .sep { width: 1px; height: calc(var(--u) * 8); background: #1f3256; flex: none; }
 
-  #weather { display: flex; align-items: center; gap: 1.2vw; }
-  #wIcon { font-size: 7vh; line-height: 1; }
-  #wTemp { font-size: 6vh; font-weight: 700; line-height: 1; }
-  #wDesc { font-size: 2.4vh; color: #e2e8f0; }
-  #wMeta { font-size: 1.9vh; color: #94a3b8; }
-  #forecast { display: flex; gap: 1.4vw; }
-  .fday { text-align: center; font-size: 1.9vh; color: #cbd5e1; }
-  .fday .ic { font-size: 3.4vh; }
+  #weather { display: flex; align-items: center; gap: calc(var(--u) * 2); flex: none; }
+  #wIcon { font-size: calc(var(--u) * 7); line-height: 1; }
+  #wTemp { font-size: calc(var(--u) * 6); font-weight: 700; line-height: 1; }
+  #wDesc { font-size: calc(var(--u) * 2.4); color: #e2e8f0; }
+  #wMeta { font-size: calc(var(--u) * 1.9); color: #94a3b8; }
+  #forecast { display: flex; gap: calc(var(--u) * 2.4); flex: none; }
+  .fday { text-align: center; font-size: calc(var(--u) * 1.9); color: #cbd5e1; }
+  .fday .ic { font-size: calc(var(--u) * 3.4); }
   .fday .mx { color: #fca5a5; } .fday .mn { color: #93c5fd; }
+  .hidden { display: none !important; }
+
+  /* moldura de ajuste */
+  #guide { position: absolute; inset: 0; z-index: 20; pointer-events: none; display: none;
+    border: calc(var(--u) * .8) solid #ef4444; }
+  #guide .msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    background: rgba(0,0,0,.85); padding: calc(var(--u) * 2) calc(var(--u) * 3); border-radius: 12px;
+    font-size: calc(var(--u) * 3); text-align: center; line-height: 1.4; }
+  #guide .c { position: absolute; width: calc(var(--u) * 8); height: calc(var(--u) * 8);
+    border: 0 solid #facc15; --t: calc(var(--u) * 1); }
+  #guide .tl { top: 0; left: 0; border-top-width: var(--t); border-left-width: var(--t); }
+  #guide .tr { top: 0; right: 0; border-top-width: var(--t); border-right-width: var(--t); }
+  #guide .bl { bottom: 0; left: 0; border-bottom-width: var(--t); border-left-width: var(--t); }
+  #guide .br { bottom: 0; right: 0; border-bottom-width: var(--t); border-right-width: var(--t); }
 </style>
 </head>
 <body>
-  <div id="stage">
-    <iframe id="frameA" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
-    <iframe id="frameB" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
-    <div id="empty">
-      <div style="font-size:5vh">📺</div>
-      <div>Nenhum site ativo.</div>
-      <div style="font-size:2.2vh">Cadastre os sites em <b>/admin</b></div>
+<div id="screen">
+  <div id="stageWrap">
+    <div id="stage">
+      <iframe id="frameA" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+      <iframe id="frameB" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+      <div id="empty">
+        <div style="font-size:1.6em">📺</div>
+        <div>Nenhum site ativo.</div>
+        <div style="font-size:.7em">Cadastre os sites em <b>/admin</b></div>
+      </div>
     </div>
+    <div id="progress"></div>
   </div>
-  <div id="progress"></div>
 
   <div id="bar">
-    <div class="block">
-      <div id="clock">--:--<span class="sec">--</span></div>
+    <div class="block" style="flex:none">
+      <div id="clock">--:--</div>
       <div id="date">&nbsp;</div>
     </div>
     <div class="sep"></div>
-    <div class="block">
+    <div class="block" id="info">
       <div id="title"></div>
       <div id="siteName"></div>
     </div>
-    <div class="spacer"></div>
     <div id="weather"></div>
-    <div class="sep"></div>
+    <div class="sep" id="fsep"></div>
     <div id="forecast"></div>
   </div>
 
+  <div id="guide">
+    <div class="c tl"></div><div class="c tr"></div><div class="c bl"></div><div class="c br"></div>
+    <div class="msg">MODO DE AJUSTE<br>Aumente as margens no /admin até ver<br>a moldura vermelha e os 4 cantos amarelos inteiros.</div>
+  </div>
+</div>
+
 <script>
-const CONFIG_POLL_MS  = 30 * 1000;      // verifica mudanças no admin a cada 30 s
-const WEATHER_POLL_MS = 10 * 60 * 1000; // atualiza o clima a cada 10 min
-const FULL_RELOAD_MS  = 6 * 60 * 60 * 1000; // recarrega a página a cada 6 h (evita vazamento de memória)
+const CONFIG_POLL_MS  = 10 * 1000;           // verifica mudanças no admin a cada 10 s
+const WEATHER_POLL_MS = 10 * 60 * 1000;      // atualiza o clima a cada 10 min
+const FULL_RELOAD_MS  = 6 * 60 * 60 * 1000;  // recarrega a página a cada 6 h
 
 let sites = [], version = null, index = -1, timer = null, timezone = "America/Sao_Paulo";
+let disp = { margin_top: 0, margin_right: 0, margin_bottom: 0, margin_left: 0,
+             bar_height: 13, bar_position: "bottom", show_forecast: true, show_seconds: true, guide: false };
 let front = document.getElementById("frameA"), back = document.getElementById("frameB");
-const progress = document.getElementById("progress");
+const $ = id => document.getElementById(id);
+const screenEl = $("screen"), bar = $("bar"), progress = $("progress");
+
+// ---------------- layout (margens, altura da barra) ----------------
+function applyLayout() {
+  screenEl.style.top    = disp.margin_top + "%";
+  screenEl.style.right  = disp.margin_right + "%";
+  screenEl.style.bottom = disp.margin_bottom + "%";
+  screenEl.style.left   = disp.margin_left + "%";
+  screenEl.classList.toggle("top", disp.bar_position === "top");
+  $("guide").style.display = disp.guide ? "block" : "none";
+  fitBar();
+}
+
+// ajusta a barra para caber na largura: esconde itens menos importantes e,
+// se ainda não couber, reduz o tamanho do texto
+function fitBar() {
+  const h = screenEl.clientHeight * disp.bar_height / 100;
+  screenEl.style.setProperty("--bar", h + "px");
+  const optional = [
+    [$("forecast"), $("fsep")],
+    [$("wMeta")],
+    [$("info"), document.querySelector(".sep")],
+  ];
+  optional.forEach(g => g.forEach(el => el && el.classList.remove("hidden")));
+  if (!disp.show_forecast) [$("forecast"), $("fsep")].forEach(el => el.classList.add("hidden"));
+
+  let u = h / 13;
+  screenEl.style.setProperty("--u", u + "px");
+  const overflows = () => bar.scrollWidth > bar.clientWidth + 1;
+  for (const g of optional) {
+    if (!overflows()) break;
+    g.forEach(el => el && el.classList.add("hidden"));
+  }
+  while (overflows() && u > h / 30) {
+    u *= 0.92;
+    screenEl.style.setProperty("--u", u + "px");
+  }
+}
+window.addEventListener("resize", fitBar);
+
+// tela cheia com duplo clique ou tecla F
+function toggleFullscreen() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+  else document.exitFullscreen();
+}
+document.addEventListener("dblclick", toggleFullscreen);
+document.addEventListener("keydown", e => { if (e.key === "f" || e.key === "F") toggleFullscreen(); });
+document.addEventListener("fullscreenchange", () => setTimeout(fitBar, 200));
 
 // ---------------- relógio e data ----------------
 function tick() {
   const now = new Date();
   const opts = { timeZone: timezone };
   const hm = now.toLocaleTimeString("pt-BR", { ...opts, hour: "2-digit", minute: "2-digit" });
-  const ss = now.toLocaleTimeString("pt-BR", { ...opts, second: "2-digit" }).padStart(2, "0");
-  document.getElementById("clock").innerHTML = `${hm}<span class="sec">${ss.slice(-2)}</span>`;
-  document.getElementById("date").textContent = now.toLocaleDateString("pt-BR",
+  const ss = now.toLocaleTimeString("pt-BR", { ...opts, second: "2-digit" }).padStart(2, "0").slice(-2);
+  $("clock").innerHTML = disp.show_seconds ? `${hm}<span class="sec">${ss}</span>` : hm;
+  $("date").textContent = now.toLocaleDateString("pt-BR",
     { ...opts, weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 }
 setInterval(tick, 1000); tick();
@@ -100,43 +182,48 @@ async function loadWeather() {
     const r = await fetch("/api/weather");
     if (!r.ok) throw new Error();
     const w = await r.json();
-    document.getElementById("weather").innerHTML = `
+    $("weather").innerHTML = `
       <div id="wIcon">${w.icon}</div>
-      <div class="block">
-        <div id="wTemp">${w.temperature}°C</div>
-      </div>
+      <div class="block"><div id="wTemp">${w.temperature}°C</div></div>
       <div class="block">
         <div id="wDesc">${w.description}</div>
         <div id="wMeta">${w.city} · Sensação ${w.feels_like}° · Umidade ${w.humidity}% · Vento ${w.wind} km/h</div>
       </div>`;
-    document.getElementById("forecast").innerHTML = w.forecast.slice(1, 4).map(f => {
+    $("forecast").innerHTML = w.forecast.slice(1, 4).map(f => {
       const d = new Date(f.date + "T12:00:00");
       return `<div class="fday"><div>${WEEK[d.getDay()]}</div><div class="ic">${f.icon}</div>
               <div><span class="mx">${f.max}°</span> <span class="mn">${f.min}°</span></div></div>`;
     }).join("");
   } catch (e) {
-    document.getElementById("weather").innerHTML = `<div id="wMeta">Clima indisponível</div>`;
+    $("weather").innerHTML = `<div id="wMeta">Clima indisponível</div>`;
   }
+  fitBar();
 }
 loadWeather(); setInterval(loadWeather, WEATHER_POLL_MS);
 
 // ---------------- rotação dos sites ----------------
+function applyZoom(frame, zoom) {
+  const z = (zoom || 100) / 100;
+  frame.style.width = (100 / z) + "%";
+  frame.style.height = (100 / z) + "%";
+  frame.style.transform = z === 1 ? "none" : `scale(${z})`;
+}
+
 function showSite(i) {
   clearTimeout(timer);
   if (!sites.length) {
-    document.getElementById("empty").style.display = "flex";
+    $("empty").style.display = "flex";
     front.classList.remove("visible"); back.classList.remove("visible");
     front.src = back.src = "about:blank";
-    document.getElementById("siteName").textContent = "";
+    $("siteName").textContent = "";
     progress.style.transition = "none"; progress.style.width = "0";
     timer = setTimeout(() => showSite(0), 5000);
     return;
   }
-  document.getElementById("empty").style.display = "none";
+  $("empty").style.display = "none";
   index = i % sites.length;
   const site = sites[index];
 
-  // carrega no iframe de trás e faz a transição quando terminar de carregar
   const incoming = back;
   let swapped = false;
   const swap = () => {
@@ -146,19 +233,18 @@ function showSite(i) {
     const old = front; front = incoming; back = old;
     setTimeout(() => { if (back !== front) back.src = "about:blank"; }, 1000);
   };
+  applyZoom(incoming, site.zoom);
   incoming.onload = swap;
-  setTimeout(swap, 4000); // se o site demorar, mostra mesmo assim
+  setTimeout(swap, 4000);
   incoming.src = site.url;
 
-  document.getElementById("siteName").textContent = site.name;
+  $("siteName").textContent = site.name;
 
-  // barra de progresso
   const ms = site.duration * 1000;
   progress.style.transition = "none"; progress.style.width = "0";
   requestAnimationFrame(() => requestAnimationFrame(() => {
     progress.style.transition = `width ${ms}ms linear`; progress.style.width = "100%";
   }));
-
   timer = setTimeout(() => showSite(index + 1), ms);
 }
 
@@ -167,15 +253,20 @@ async function loadConfig(first) {
     const r = await fetch("/api/display", { cache: "no-store" });
     const cfg = await r.json();
     timezone = cfg.timezone || timezone;
-    document.getElementById("title").textContent = cfg.title || "";
+    $("title").textContent = cfg.title || "";
     if (cfg.version !== version) {
-      const currentId = sites[index] && sites[index].id;
+      disp = Object.assign(disp, cfg.display || {});
+      applyLayout(); tick();
+      const old = sites[index];
       version = cfg.version;
       sites = cfg.sites;
       if (first) { showSite(0); return; }
-      // a lista mudou: continua do site atual se ele ainda existir
-      const pos = sites.findIndex(s => s.id === currentId);
-      if (pos === -1) showSite(0); else index = pos;
+      const pos = sites.findIndex(s => s.id === (old && old.id));
+      if (pos === -1) { showSite(0); return; }
+      index = pos;
+      // o site atual mudou (ex.: zoom ou URL)? recarrega ele
+      const cur = sites[pos];
+      if (cur.url !== old.url || cur.zoom !== old.zoom) showSite(pos);
     }
   } catch (e) {
     if (first) setTimeout(() => loadConfig(true), 5000);

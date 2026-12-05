@@ -36,6 +36,7 @@ DEFAULT_CONFIG = {
         "timezone": "America/Sao_Paulo",
     },
     "title": "Prefeitura Municipal",
+    "display": None,  # preenchido com DEFAULT_DISPLAY
     "sites": [
         {
             "id": "exemplo1",
@@ -53,6 +54,47 @@ DEFAULT_CONFIG = {
         },
     ],
 }
+
+
+# Ajustes de tela (valores em % da tela)
+DEFAULT_DISPLAY = {
+    "margin_top": 0,      # margens de segurança: TVs costumam "cortar" as bordas
+    "margin_right": 0,
+    "margin_bottom": 0,
+    "margin_left": 0,
+    "bar_height": 13,     # altura da barra de informações
+    "bar_position": "bottom",  # "bottom" ou "top"
+    "show_forecast": True,
+    "show_seconds": True,
+    "guide": False,       # mostra uma moldura de ajuste para calibrar as margens
+}
+DISPLAY_LIMITS = {
+    "margin_top": (0, 20), "margin_right": (0, 20), "margin_bottom": (0, 20),
+    "margin_left": (0, 20), "bar_height": (6, 30),
+}
+DEFAULT_CONFIG["display"] = dict(DEFAULT_DISPLAY)
+
+
+def display_settings(cfg):
+    d = dict(DEFAULT_DISPLAY)
+    d.update(cfg.get("display") or {})
+    return d
+
+
+def clean_display(data, current):
+    d = dict(current)
+    for key, (lo, hi) in DISPLAY_LIMITS.items():
+        if key in data:
+            try:
+                d[key] = max(lo, min(hi, round(float(data[key]), 1)))
+            except (TypeError, ValueError):
+                pass
+    if data.get("bar_position") in ("bottom", "top"):
+        d["bar_position"] = data["bar_position"]
+    for key in ("show_forecast", "show_seconds", "guide"):
+        if key in data:
+            d[key] = bool(data[key])
+    return d
 
 
 # ---------------------------------------------------------------- config ---
@@ -234,6 +276,7 @@ def api_display():
         "version": config_version(cfg),
         "title": cfg.get("title", ""),
         "timezone": cfg["city"].get("timezone", "America/Sao_Paulo"),
+        "display": display_settings(cfg),
         "sites": sites,
     })
 
@@ -255,6 +298,10 @@ def clean_site(data, existing_id=None):
         duration = int(data.get("duration", 30))
     except (TypeError, ValueError):
         duration = 30
+    try:
+        zoom = int(data.get("zoom", 100))
+    except (TypeError, ValueError):
+        zoom = 100
     if not url:
         raise ValueError("Informe a URL do site.")
     if not url.startswith(("http://", "https://")):
@@ -264,6 +311,7 @@ def clean_site(data, existing_id=None):
         "name": name or url,
         "url": url,
         "duration": max(5, min(duration, 86400)),
+        "zoom": max(25, min(zoom, 300)),
         "active": bool(data.get("active", True)),
     }
 
@@ -271,7 +319,9 @@ def clean_site(data, existing_id=None):
 @app.route("/api/config")
 @login_required
 def api_get_config():
-    return jsonify(load_config())
+    cfg = load_config()
+    cfg["display"] = display_settings(cfg)
+    return jsonify(cfg)
 
 
 @app.route("/api/sites", methods=["POST"])
@@ -331,6 +381,8 @@ def api_settings():
     cfg = load_config()
     if "title" in data:
         cfg["title"] = str(data["title"]).strip()
+    if "display" in data:
+        cfg["display"] = clean_display(data["display"], display_settings(cfg))
     if "city" in data:
         c = data["city"]
         cfg["city"] = {
