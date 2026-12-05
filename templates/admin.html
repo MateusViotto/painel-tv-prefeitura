@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Administração · Painel TV</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  header { background: #0b1220; color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header a { color: #7dd3fc; text-decoration: none; font-size: 14px; }
+  main { max-width: 1000px; margin: 24px auto; padding: 0 16px; display: grid; gap: 20px; }
+  .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin: 0 0 14px; font-size: 16px; }
+  label { font-size: 13px; color: #475569; display: block; margin-bottom: 4px; }
+  input[type=text], input[type=url], input[type=number] { width: 100%; padding: 9px 10px; border: 1px solid #cbd5e1;
+    border-radius: 6px; font-size: 14px; }
+  .row { display: grid; gap: 12px; align-items: end; }
+  .row.add { grid-template-columns: 1.2fr 2.5fr 110px auto; }
+  .row.city { grid-template-columns: 1fr auto; }
+  button { padding: 9px 16px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; font-size: 14px; cursor: pointer; }
+  button:hover { background: #1d4ed8; }
+  button.ghost { background: #e2e8f0; color: #0f172a; } button.ghost:hover { background: #cbd5e1; }
+  button.danger { background: #fee2e2; color: #b91c1c; } button.danger:hover { background: #fecaca; }
+  button.sm { padding: 6px 10px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: middle; }
+  th { font-size: 12px; text-transform: uppercase; color: #64748b; }
+  td input[type=text], td input[type=number] { padding: 6px 8px; }
+  td.num { width: 100px; } td.act { width: 60px; text-align: center; } td.ops { white-space: nowrap; width: 1%; }
+  tr.inactive td { opacity: .5; }
+  .muted { color: #64748b; font-size: 13px; }
+  .total { margin-top: 10px; }
+  #results { margin-top: 10px; display: grid; gap: 6px; }
+  #results button { text-align: left; background: #f1f5f9; color: #0f172a; }
+  #results button:hover { background: #e2e8f0; }
+  #toast { position: fixed; bottom: 20px; right: 20px; background: #0f172a; color: #fff; padding: 10px 16px;
+    border-radius: 8px; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .note { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📺 Painel da TV · Administração</h1>
+  <a href="/" target="_blank">Abrir tela da TV ↗</a>
+  <a href="/logout">Sair</a>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Adicionar site</h2>
+    <form id="addForm" class="row add">
+      <div><label>Nome</label><input type="text" id="newName" placeholder="Ex.: Notícias da cidade"></div>
+      <div><label>Endereço (URL)</label><input type="text" id="newUrl" placeholder="https://..." required></div>
+      <div><label>Tempo (seg.)</label><input type="number" id="newDuration" value="30" min="5"></div>
+      <div><button type="submit">Adicionar</button></div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Sites em exibição</h2>
+    <table>
+      <thead><tr><th></th><th>Nome</th><th>URL</th><th>Tempo (s)</th><th>Ativo</th><th></th></tr></thead>
+      <tbody id="sites"></tbody>
+    </table>
+    <div class="muted total" id="total"></div>
+    <p class="note">⚠️ Alguns sites (ex.: Google, YouTube comum, Facebook, Instagram, muitos portais de notícia) bloqueiam
+      a exibição dentro de outras páginas e aparecerão em branco. Para vídeos do YouTube use o link
+      <b>https://www.youtube.com/embed/ID_DO_VIDEO?autoplay=1&amp;mute=1</b>. Use “Testar” para conferir.</p>
+  </section>
+
+  <section class="card">
+    <h2>Configurações da tela</h2>
+    <div class="row city">
+      <div><label>Título exibido na barra</label><input type="text" id="title"></div>
+      <div><button id="saveTitle" type="button">Salvar título</button></div>
+    </div>
+    <br>
+    <label>Cidade do clima — atual: <b id="currentCity"></b></label>
+    <form id="cityForm" class="row city">
+      <div><input type="text" id="cityQuery" placeholder="Digite o nome da cidade"></div>
+      <div><button type="submit">Buscar</button></div>
+    </form>
+    <div id="results"></div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let cfg = null;
+
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { location.href = "/login?next=/admin"; return; }
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || "Erro");
+  return data;
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fmt(sec) { const m = Math.floor(sec / 60), s = sec % 60; return m ? `${m} min ${s ? s + " s" : ""}` : `${s} s`; }
+
+function render() {
+  $("title").value = cfg.title || "";
+  $("currentCity").textContent = cfg.city.name;
+  const tb = $("sites");
+  tb.innerHTML = cfg.sites.map((s, i) => `
+    <tr data-id="${s.id}" class="${s.active ? "" : "inactive"}">
+      <td class="ops">
+        <button class="ghost sm" data-op="up" ${i === 0 ? "disabled" : ""}>▲</button>
+        <button class="ghost sm" data-op="down" ${i === cfg.sites.length - 1 ? "disabled" : ""}>▼</button>
+      </td>
+      <td><input type="text" data-f="name" value="${esc(s.name)}"></td>
+      <td><input type="text" data-f="url" value="${esc(s.url)}"></td>
+      <td class="num"><input type="number" data-f="duration" min="5" value="${s.duration}"></td>
+      <td class="act"><input type="checkbox" data-f="active" ${s.active ? "checked" : ""}></td>
+      <td class="ops">
+        <button class="ghost sm" data-op="test">Testar</button>
+        <button class="danger sm" data-op="del">Excluir</button>
+      </td>
+    </tr>`).join("") || `<tr><td colspan="6" class="muted">Nenhum site cadastrado.</td></tr>`;
+  const act = cfg.sites.filter(s => s.active);
+  const total = act.reduce((a, s) => a + s.duration, 0);
+  $("total").textContent = `${act.length} site(s) ativo(s) · ciclo completo: ${fmt(total)}`;
+}
+
+async function reload() { cfg = await api("GET", "/api/config"); render(); }
+
+// salvar ao editar
+$("sites").addEventListener("change", async e => {
+  const tr = e.target.closest("tr"); if (!tr) return;
+  const id = tr.dataset.id;
+  const data = {};
+  tr.querySelectorAll("[data-f]").forEach(el => data[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value);
+  try { await api("PUT", `/api/sites/${id}`, data); toast("Salvo ✔"); }
+  catch (err) { toast(err.message); }
+  reload();
+});
+
+$("sites").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-op]"); if (!btn) return;
+  const id = btn.closest("tr").dataset.id;
+  const i = cfg.sites.findIndex(s => s.id === id);
+  const op = btn.dataset.op;
+  if (op === "test") { window.open(cfg.sites[i].url, "_blank"); return; }
+  if (op === "del") {
+    if (!confirm(`Excluir "${cfg.sites[i].name}"?`)) return;
+    await api("DELETE", `/api/sites/${id}`); toast("Excluído");
+  } else {
+    const ids = cfg.sites.map(s => s.id);
+    const j = op === "up" ? i - 1 : i + 1;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    await api("POST", "/api/sites/order", { order: ids }); toast("Ordem atualizada");
+  }
+  reload();
+});
+
+$("addForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await api("POST", "/api/sites", { name: $("newName").value, url: $("newUrl").value,
+      duration: $("newDuration").value, active: true });
+    $("newName").value = ""; $("newUrl").value = ""; $("newDuration").value = 30;
+    toast("Site adicionado ✔"); reload();
+  } catch (err) { toast(err.message); }
+});
+
+$("saveTitle").addEventListener("click", async () => {
+  await api("POST", "/api/settings", { title: $("title").value }); toast("Título salvo ✔"); reload();
+});
+
+$("cityForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = $("cityQuery").value.trim(); if (!q) return;
+  $("results").innerHTML = `<span class="muted">Buscando...</span>`;
+  try {
+    const list = await api("GET", `/api/geocode?q=${encodeURIComponent(q)}`);
+    $("results").innerHTML = list.length ? "" : `<span class="muted">Nenhuma cidade encontrada.</span>`;
+    list.forEach(c => {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = c.label;
+      b.onclick = async () => {
+        await api("POST", "/api/settings", { city: { name: c.name, latitude: c.latitude,
+          longitude: c.longitude, timezone: c.timezone } });
+        $("results").innerHTML = ""; $("cityQuery").value = ""; toast(`Cidade: ${c.label} ✔`); reload();
+      };
+      $("results").appendChild(b);
+    });
+  } catch (err) { $("results").innerHTML = `<span class="muted">${esc(err.message)}</span>`; }
+});
+
+reload();
+</script>
+</body>
+</html>

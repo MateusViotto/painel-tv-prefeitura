@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Painel TV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0b1220;
+    font-family: "Segoe UI", Roboto, Arial, sans-serif; color: #fff; cursor: none; }
+
+  #stage { position: absolute; top: 0; left: 0; right: 0; bottom: 13vh; background: #fff; }
+  #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0;
+    opacity: 0; transition: opacity .8s ease; background: #fff; }
+  #stage iframe.visible { opacity: 1; }
+
+  #empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    flex-direction: column; gap: 1vh; background: #0b1220; color: #9fb3d1; font-size: 3vh; text-align: center; }
+
+  #progress { position: absolute; left: 0; bottom: 13vh; height: .6vh; width: 0;
+    background: linear-gradient(90deg, #38bdf8, #22c55e); z-index: 5; }
+
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; height: 13vh;
+    background: linear-gradient(180deg, #13213b, #0b1220); display: flex; align-items: center;
+    padding: 0 2.5vw; gap: 2.5vw; border-top: 1px solid #1f3256; }
+
+  .block { display: flex; flex-direction: column; justify-content: center; white-space: nowrap; }
+  #clock { font-size: 7vh; font-weight: 700; letter-spacing: .1vw; font-variant-numeric: tabular-nums; line-height: 1; }
+  #clock .sec { font-size: 3.5vh; color: #7dd3fc; margin-left: .3vw; }
+  #date { font-size: 2.6vh; color: #cbd5e1; text-transform: capitalize; }
+  #title { font-size: 2.2vh; color: #7dd3fc; font-weight: 600; text-transform: uppercase; letter-spacing: .15vw; }
+  #siteName { font-size: 2.6vh; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; max-width: 28vw; }
+  .sep { width: 1px; height: 8vh; background: #1f3256; }
+  .spacer { flex: 1; }
+
+  #weather { display: flex; align-items: center; gap: 1.2vw; }
+  #wIcon { font-size: 7vh; line-height: 1; }
+  #wTemp { font-size: 6vh; font-weight: 700; line-height: 1; }
+  #wDesc { font-size: 2.4vh; color: #e2e8f0; }
+  #wMeta { font-size: 1.9vh; color: #94a3b8; }
+  #forecast { display: flex; gap: 1.4vw; }
+  .fday { text-align: center; font-size: 1.9vh; color: #cbd5e1; }
+  .fday .ic { font-size: 3.4vh; }
+  .fday .mx { color: #fca5a5; } .fday .mn { color: #93c5fd; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <iframe id="frameA" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+    <iframe id="frameB" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="no-referrer"></iframe>
+    <div id="empty">
+      <div style="font-size:5vh">📺</div>
+      <div>Nenhum site ativo.</div>
+      <div style="font-size:2.2vh">Cadastre os sites em <b>/admin</b></div>
+    </div>
+  </div>
+  <div id="progress"></div>
+
+  <div id="bar">
+    <div class="block">
+      <div id="clock">--:--<span class="sec">--</span></div>
+      <div id="date">&nbsp;</div>
+    </div>
+    <div class="sep"></div>
+    <div class="block">
+      <div id="title"></div>
+      <div id="siteName"></div>
+    </div>
+    <div class="spacer"></div>
+    <div id="weather"></div>
+    <div class="sep"></div>
+    <div id="forecast"></div>
+  </div>
+
+<script>
+const CONFIG_POLL_MS  = 30 * 1000;      // verifica mudanças no admin a cada 30 s
+const WEATHER_POLL_MS = 10 * 60 * 1000; // atualiza o clima a cada 10 min
+const FULL_RELOAD_MS  = 6 * 60 * 60 * 1000; // recarrega a página a cada 6 h (evita vazamento de memória)
+
+let sites = [], version = null, index = -1, timer = null, timezone = "America/Sao_Paulo";
+let front = document.getElementById("frameA"), back = document.getElementById("frameB");
+const progress = document.getElementById("progress");
+
+// ---------------- relógio e data ----------------
+function tick() {
+  const now = new Date();
+  const opts = { timeZone: timezone };
+  const hm = now.toLocaleTimeString("pt-BR", { ...opts, hour: "2-digit", minute: "2-digit" });
+  const ss = now.toLocaleTimeString("pt-BR", { ...opts, second: "2-digit" }).padStart(2, "0");
+  document.getElementById("clock").innerHTML = `${hm}<span class="sec">${ss.slice(-2)}</span>`;
+  document.getElementById("date").textContent = now.toLocaleDateString("pt-BR",
+    { ...opts, weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+}
+setInterval(tick, 1000); tick();
+
+// ---------------- clima ----------------
+const WEEK = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+async function loadWeather() {
+  try {
+    const r = await fetch("/api/weather");
+    if (!r.ok) throw new Error();
+    const w = await r.json();
+    document.getElementById("weather").innerHTML = `
+      <div id="wIcon">${w.icon}</div>
+      <div class="block">
+        <div id="wTemp">${w.temperature}°C</div>
+      </div>
+      <div class="block">
+        <div id="wDesc">${w.description}</div>
+        <div id="wMeta">${w.city} · Sensação ${w.feels_like}° · Umidade ${w.humidity}% · Vento ${w.wind} km/h</div>
+      </div>`;
+    document.getElementById("forecast").innerHTML = w.forecast.slice(1, 4).map(f => {
+      const d = new Date(f.date + "T12:00:00");
+      return `<div class="fday"><div>${WEEK[d.getDay()]}</div><div class="ic">${f.icon}</div>
+              <div><span class="mx">${f.max}°</span> <span class="mn">${f.min}°</span></div></div>`;
+    }).join("");
+  } catch (e) {
+    document.getElementById("weather").innerHTML = `<div id="wMeta">Clima indisponível</div>`;
+  }
+}
+loadWeather(); setInterval(loadWeather, WEATHER_POLL_MS);
+
+// ---------------- rotação dos sites ----------------
+function showSite(i) {
+  clearTimeout(timer);
+  if (!sites.length) {
+    document.getElementById("empty").style.display = "flex";
+    front.classList.remove("visible"); back.classList.remove("visible");
+    front.src = back.src = "about:blank";
+    document.getElementById("siteName").textContent = "";
+    progress.style.transition = "none"; progress.style.width = "0";
+    timer = setTimeout(() => showSite(0), 5000);
+    return;
+  }
+  document.getElementById("empty").style.display = "none";
+  index = i % sites.length;
+  const site = sites[index];
+
+  // carrega no iframe de trás e faz a transição quando terminar de carregar
+  const incoming = back;
+  let swapped = false;
+  const swap = () => {
+    if (swapped) return; swapped = true;
+    incoming.classList.add("visible");
+    front.classList.remove("visible");
+    const old = front; front = incoming; back = old;
+    setTimeout(() => { if (back !== front) back.src = "about:blank"; }, 1000);
+  };
+  incoming.onload = swap;
+  setTimeout(swap, 4000); // se o site demorar, mostra mesmo assim
+  incoming.src = site.url;
+
+  document.getElementById("siteName").textContent = site.name;
+
+  // barra de progresso
+  const ms = site.duration * 1000;
+  progress.style.transition = "none"; progress.style.width = "0";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    progress.style.transition = `width ${ms}ms linear`; progress.style.width = "100%";
+  }));
+
+  timer = setTimeout(() => showSite(index + 1), ms);
+}
+
+async function loadConfig(first) {
+  try {
+    const r = await fetch("/api/display", { cache: "no-store" });
+    const cfg = await r.json();
+    timezone = cfg.timezone || timezone;
+    document.getElementById("title").textContent = cfg.title || "";
+    if (cfg.version !== version) {
+      const currentId = sites[index] && sites[index].id;
+      version = cfg.version;
+      sites = cfg.sites;
+      if (first) { showSite(0); return; }
+      // a lista mudou: continua do site atual se ele ainda existir
+      const pos = sites.findIndex(s => s.id === currentId);
+      if (pos === -1) showSite(0); else index = pos;
+    }
+  } catch (e) {
+    if (first) setTimeout(() => loadConfig(true), 5000);
+  }
+}
+loadConfig(true);
+setInterval(() => loadConfig(false), CONFIG_POLL_MS);
+setTimeout(() => location.reload(), FULL_RELOAD_MS);
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.claude/
+config.json
+config.json.tmp
+.venv/
