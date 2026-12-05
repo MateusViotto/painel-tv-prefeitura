@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Transmitir · Painel TV</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  header { background: #0b1220; color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header a { color: #7dd3fc; text-decoration: none; font-size: 14px; }
+  main { max-width: 860px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
+  .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  h2 { margin: 0 0 12px; font-size: 16px; }
+  button { padding: 14px 22px; border: 0; border-radius: 8px; background: #dc2626; color: #fff; font-size: 17px; cursor: pointer; }
+  button:hover { background: #b91c1c; } button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: #e2e8f0; color: #0f172a; font-size: 15px; padding: 12px 18px; }
+  input { padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 15px; width: 100%; max-width: 420px; }
+  label { font-size: 13px; color: #475569; display: block; margin-bottom: 4px; }
+  video { width: 100%; background: #000; border-radius: 8px; max-height: 420px; }
+  .status { font-size: 15px; display: flex; align-items: center; gap: 10px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #94a3b8; }
+  .dot.on { background: #dc2626; animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .muted { color: #64748b; font-size: 14px; line-height: 1.5; }
+  .warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 14px; border-radius: 8px; line-height: 1.5; }
+  ol { margin: 6px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📡 Transmitir para a TV</h1>
+  <a id="ctlLink" href="/controle">Controle</a>
+  <a href="/logout">Sair</a>
+</header>
+<main>
+  <section class="card" id="insecure" style="display:none">
+    <div class="warn">
+      <b>Esta página precisa ser aberta pelo endereço seguro (https).</b><br>
+      <a id="httpsLink" href="#"></a>
+      <ol>
+        <li>Clique no link acima.</li>
+        <li>O navegador vai avisar que a conexão "não é particular" (o certificado é da própria prefeitura). Clique em
+          <b>Avançado</b> → <b>Continuar para o site</b>. Isso só é pedido na primeira vez.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="card" id="panel">
+    <div style="display:flex;gap:16px;align-items:end;flex-wrap:wrap">
+      <div style="flex:1;min-width:240px">
+        <label>Nome que aparece na TV</label>
+        <input id="name" placeholder="Ex.: Apresentação do orçamento">
+      </div>
+      <button id="startBtn">📡 Transmitir minha tela</button>
+      <button id="stopBtn" class="ghost" style="display:none">⏹ Parar transmissão</button>
+    </div>
+    <p class="muted">Depois de clicar, escolha o que mostrar: <b>Janela</b> (Excel, PowerPoint, PDF...), <b>Guia do
+      Chrome/Edge</b> (o site que você está navegando) ou <b>Tela inteira</b>. Para o PowerPoint em modo apresentação,
+      escolha <b>Tela inteira</b>. Marque "compartilhar áudio" se quiser som na TV.</p>
+  </section>
+
+  <section class="card" id="previewCard" style="display:none">
+    <div class="status"><span class="dot" id="dot"></span><span id="status">Parado</span></div>
+    <br>
+    <video id="preview" autoplay muted playsinline></video>
+    <p class="muted">Você pode minimizar esta página e trabalhar normalmente na janela compartilhada. Não feche esta aba
+      enquanto estiver transmitindo.</p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const HTTPS_PORT = {{ https_port }};
+
+if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+  const url = `https://${location.hostname}:${HTTPS_PORT}/transmitir`;
+  $("insecure").style.display = "";
+  $("panel").style.display = "none";
+  $("httpsLink").href = url; $("httpsLink").textContent = url;
+  if (window.isSecureContext) $("insecure").querySelector(".warn").innerHTML =
+    "Este navegador não permite compartilhar a tela. Use o Google Chrome, Microsoft Edge ou Firefox em um computador.";
+}
+
+let media = null, sid = null, peers = {}, hbTimer = null;
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  if (r.status === 401) { location.href = "/login?next=/transmitir"; throw new Error("login"); }
+  return r.json();
+}
+
+function setStatus(text, on) { $("status").textContent = text; $("dot").classList.toggle("on", !!on); }
+
+function waitIce(pc) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise(res => {
+    const t = setTimeout(res, 2500);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") { clearTimeout(t); res(); }
+    });
+  });
+}
+
+// cada TV que quer assistir manda uma oferta; respondemos com a nossa tela
+async function answerViewer(viewer, sdp) {
+  if (peers[viewer]) { try { peers[viewer].close(); } catch (e) {} }
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  peers[viewer] = pc;
+  pc.onconnectionstatechange = () => {
+    if (["closed", "failed"].includes(pc.connectionState)) delete peers[viewer];
+    updateCount();
+  };
+  await pc.setRemoteDescription({ type: "offer", sdp });
+  const tr = pc.getTransceivers();
+  media.getTracks().forEach(track => {
+    const t = tr.find(x => x.receiver.track.kind === track.kind && !x.sender.track);
+    if (t) { t.direction = "sendonly"; t.sender.replaceTrack(track); }
+    else pc.addTrack(track, media);
+  });
+  await pc.setLocalDescription(await pc.createAnswer());
+  // prioriza nitidez (texto de planilhas e slides)
+  pc.getSenders().forEach(s => {
+    if (s.track && s.track.kind === "video") {
+      const p = s.getParameters(); p.degradationPreference = "maintain-resolution";
+      p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+      p.encodings[0].maxBitrate = 6_000_000;
+      s.setParameters(p).catch(() => {});
+    }
+  });
+  await waitIce(pc);
+  await api("POST", `/api/stream/${sid}/answer`, { viewer, sdp: pc.localDescription.sdp });
+}
+
+function updateCount() {
+  if (!sid) return;
+  const n = Object.values(peers).filter(p => p.connectionState === "connected").length;
+  setStatus(n ? `Transmitindo para ${n} TV${n > 1 ? "s" : ""}` : "Transmitindo... aguardando a TV conectar", true);
+}
+
+async function heartbeat() {
+  if (!sid) return;
+  try {
+    const r = await api("POST", `/api/stream/${sid}/heartbeat`);
+    if (r.stopped) { stop(false, "A transmissão foi encerrada pelo controle."); return; }
+    for (const o of r.offers) answerViewer(o.viewer, o.sdp).catch(console.error);
+  } catch (e) {}
+  updateCount();
+  hbTimer = setTimeout(heartbeat, 800);
+}
+
+async function start() {
+  try {
+    media = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30, max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+      audio: true,
+    });
+  } catch (e) { return; }  // usuário cancelou
+  const vt = media.getVideoTracks()[0];
+  if ("contentHint" in vt) vt.contentHint = "detail";
+  vt.addEventListener("ended", () => stop(true));  // botão "Parar compartilhamento" do navegador
+  $("preview").srcObject = media;
+  $("previewCard").style.display = "";
+  $("startBtn").style.display = "none"; $("stopBtn").style.display = "";
+  const name = $("name").value.trim() || vt.label || "Transmissão";
+  sid = (await api("POST", "/api/stream/start", { name })).id;
+  setStatus("Transmitindo... aguardando a TV conectar", true);
+  heartbeat();
+}
+
+async function stop(notify = true, msg) {
+  clearTimeout(hbTimer);
+  if (notify && sid) { try { await api("POST", `/api/stream/${sid}/stop`); } catch (e) {} }
+  sid = null;
+  Object.values(peers).forEach(p => { try { p.close(); } catch (e) {} }); peers = {};
+  if (media) media.getTracks().forEach(t => t.stop());
+  media = null; $("preview").srcObject = null;
+  $("startBtn").style.display = ""; $("stopBtn").style.display = "none";
+  setStatus(msg || "Parado", false);
+}
+
+$("startBtn").onclick = start;
+$("stopBtn").onclick = () => stop(true);
+window.addEventListener("pagehide", () => {
+  if (sid) navigator.sendBeacon(`/api/stream/${sid}/stop`, new Blob(["{}"], { type: "application/json" }));
+});
+</script>
+</body>
+</html>

@@ -3,9 +3,17 @@ Painel de TV da Prefeitura
 --------------------------
 - /         -> tela exibida na TV (alterna os sites + relógio, data e clima)
 - /admin    -> painel para escolher os sites, tempo de cada um e a cidade do clima
+- /controle -> controle remoto: pausar, avançar, mostrar um link agora, transmitir
+- /transmitir -> compartilha a tela/janela/aba de qualquer computador da rede na TV
+                 (precisa ser aberto em https://IP:5443, exigência dos navegadores)
 
-Execute:  python app.py   (depois abra http://localhost:5000 na TV)
+Execute:  python app.py   (depois abra http://IP-DO-SERVIDOR:5000 na TV)
 """
+import datetime
+import ipaddress
+import logging
+import socket
+import ssl
 import hashlib
 import json
 import os
@@ -18,6 +26,7 @@ from functools import wraps
 
 from flask import (Flask, jsonify, redirect, render_template, request,
                    session, url_for)
+from werkzeug.serving import make_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
@@ -25,6 +34,9 @@ CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "troque-esta-chave-secreta")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "prefeitura")
+HTTP_PORT = int(os.environ.get("PORT", 5000))
+HTTPS_PORT = int(os.environ.get("HTTPS_PORT", 5443))
+CERT_DIR = os.path.join(BASE_DIR, "certs")
 
 _lock = threading.Lock()
 
@@ -267,6 +279,18 @@ def admin():
     return render_template("admin.html")
 
 
+@app.route("/controle")
+@login_required
+def controle():
+    return render_template("controle.html", https_port=HTTPS_PORT)
+
+
+@app.route("/transmitir")
+@login_required
+def transmitir():
+    return render_template("transmitir.html", https_port=HTTPS_PORT)
+
+
 # ---------------------------------------------------------------- API TV ---
 @app.route("/api/display")
 def api_display():
@@ -419,7 +443,293 @@ def api_geocode():
     return jsonify(results)
 
 
+# ---------------------------------------------------------------- controle remoto
+# Estado em memória compartilhado entre os computadores de controle e a(s) TV(s).
+_state_lock = threading.Lock()
+STATE = {
+    "paused": False,
+    "override": None,   # None | {"type": "url", ...} | {"type": "stream", ...}
+    "cmd_seq": 0,       # número do último comando (a TV executa cada um uma vez)
+    "cmd": None,        # {"action": "next" | "prev" | "goto", "id": ...}
+}
+TVS = {}                # tv_id -> {"showing": {...}, "seen": timestamp, "ip": ...}
+STREAM_TIMEOUT = 8      # segundos sem sinal do computador que transmite => encerra
+STREAMS = {}            # stream_id -> {"heartbeat", "offers": {viewer: sdp}, "answers": {...}}
+
+
+def _expire_overrides():
+    """Encerra links temporários vencidos e transmissões abandonadas."""
+    ov = STATE["override"]
+    now = time.time()
+    if not ov:
+        return
+    if ov["type"] == "url" and ov.get("until") and now > ov["until"]:
+        STATE["override"] = None
+    elif ov["type"] == "stream":
+        st = STREAMS.get(ov["id"])
+        if not st or now - st["heartbeat"] > STREAM_TIMEOUT:
+            STREAMS.pop(ov["id"], None)
+            STATE["override"] = None
+
+
+def _push_cmd(cmd):
+    STATE["cmd_seq"] += 1
+    STATE["cmd"] = cmd
+
+
+def _public_state():
+    return {
+        "paused": STATE["paused"],
+        "override": STATE["override"],
+        "cmd_seq": STATE["cmd_seq"],
+        "cmd": STATE["cmd"],
+    }
+
+
+@app.route("/api/tv/poll", methods=["POST"])
+def api_tv_poll():
+    """A TV chama isto a cada ~1,5 s: informa o que está mostrando e recebe ordens."""
+    data = request.get_json(silent=True) or {}
+    tv_id = str(data.get("tv_id", ""))[:40] or request.remote_addr
+    with _state_lock:
+        TVS[tv_id] = {"showing": data.get("showing"), "seen": time.time(),
+                      "ip": request.remote_addr}
+        _expire_overrides()
+        out = _public_state()
+    out["version"] = config_version(load_config())
+    return jsonify(out)
+
+
+@app.route("/api/control/status")
+@login_required
+def api_control_status():
+    cfg = load_config()
+    now = time.time()
+    with _state_lock:
+        _expire_overrides()
+        tvs = [{"id": k, "ip": v["ip"], "showing": v["showing"]}
+               for k, v in TVS.items() if now - v["seen"] < 10]
+        out = _public_state()
+    out["tvs"] = tvs
+    out["sites"] = [s for s in cfg["sites"] if s.get("active", True)]
+    return jsonify(out)
+
+
+@app.route("/api/control", methods=["POST"])
+@login_required
+def api_control():
+    data = request.get_json(force=True)
+    action = data.get("action")
+    with _state_lock:
+        if action in ("next", "prev"):
+            STATE["override"] = None
+            STATE["paused"] = False
+            _push_cmd({"action": action})
+        elif action == "goto":
+            STATE["override"] = None
+            _push_cmd({"action": "goto", "id": str(data.get("id"))})
+        elif action == "pause":
+            STATE["paused"] = True
+        elif action == "resume":
+            STATE["paused"] = False
+        elif action == "show_url":
+            url = str(data.get("url", "")).strip()
+            if not url:
+                return jsonify({"error": "Informe o endereço."}), 400
+            if not url.startswith(("http://", "https://")):
+                url = "https://" + url
+            try:
+                minutes = float(data.get("minutes") or 0)
+            except (TypeError, ValueError):
+                minutes = 0
+            STATE["override"] = {
+                "type": "url", "id": uuid.uuid4().hex[:8], "url": url,
+                "name": str(data.get("name") or url)[:120],
+                "zoom": int(data.get("zoom") or 100),
+                "until": time.time() + minutes * 60 if minutes > 0 else None,
+            }
+        elif action == "clear":
+            ov = STATE["override"]
+            if ov and ov["type"] == "stream":
+                STREAMS.pop(ov["id"], None)
+            STATE["override"] = None
+        else:
+            return jsonify({"error": "ação desconhecida"}), 400
+        return jsonify(_public_state())
+
+
+# ---------------------------------------------------------------- transmissão de tela
+# Sinalização WebRTC por HTTP: a TV manda uma "oferta", o computador que transmite
+# responde. O vídeo em si vai direto do computador para a TV pela rede local.
+@app.route("/api/stream/start", methods=["POST"])
+@login_required
+def api_stream_start():
+    data = request.get_json(silent=True) or {}
+    sid = uuid.uuid4().hex[:12]
+    with _state_lock:
+        old = STATE["override"]
+        if old and old["type"] == "stream":
+            STREAMS.pop(old["id"], None)  # a nova transmissão substitui a anterior
+        STREAMS[sid] = {"heartbeat": time.time(), "offers": {}, "answers": {}}
+        STATE["override"] = {
+            "type": "stream", "id": sid,
+            "name": str(data.get("name") or "Transmissão")[:120],
+            "from": request.remote_addr,
+        }
+    return jsonify({"id": sid})
+
+
+@app.route("/api/stream/<sid>/heartbeat", methods=["POST"])
+@login_required
+def api_stream_heartbeat(sid):
+    """Mantém a transmissão viva e entrega as ofertas das TVs que querem assistir."""
+    with _state_lock:
+        st = STREAMS.get(sid)
+        if not st:
+            return jsonify({"stopped": True})
+        st["heartbeat"] = time.time()
+        offers = [{"viewer": v, "sdp": sdp} for v, sdp in st["offers"].items()]
+        st["offers"] = {}
+    return jsonify({"stopped": False, "offers": offers})
+
+
+@app.route("/api/stream/<sid>/answer", methods=["POST"])
+@login_required
+def api_stream_answer(sid):
+    data = request.get_json(force=True)
+    with _state_lock:
+        st = STREAMS.get(sid)
+        if not st:
+            return jsonify({"error": "transmissão encerrada"}), 404
+        st["answers"][str(data["viewer"])] = data["sdp"]
+    return jsonify({"ok": True})
+
+
+@app.route("/api/stream/<sid>/stop", methods=["POST"])
+@login_required
+def api_stream_stop(sid):
+    with _state_lock:
+        STREAMS.pop(sid, None)
+        ov = STATE["override"]
+        if ov and ov["type"] == "stream" and ov["id"] == sid:
+            STATE["override"] = None
+    return jsonify({"ok": True})
+
+
+# usados pela TV (sem login, assim como a própria tela da TV)
+@app.route("/api/stream/<sid>/offer", methods=["POST"])
+def api_stream_offer(sid):
+    data = request.get_json(force=True)
+    with _state_lock:
+        st = STREAMS.get(sid)
+        if not st:
+            return jsonify({"error": "transmissão encerrada"}), 404
+        viewer = str(data["viewer"])[:40]
+        st["answers"].pop(viewer, None)
+        st["offers"][viewer] = data["sdp"]
+    return jsonify({"ok": True})
+
+
+@app.route("/api/stream/<sid>/answer")
+def api_stream_get_answer(sid):
+    viewer = request.args.get("viewer", "")
+    with _state_lock:
+        st = STREAMS.get(sid)
+        if not st:
+            return jsonify({"error": "transmissão encerrada"}), 404
+        sdp = st["answers"].pop(viewer, None)
+    if sdp is None:
+        return ("", 204)
+    return jsonify({"sdp": sdp})
+
+
+# ---------------------------------------------------------------- HTTPS
+def local_ips():
+    ips = {"127.0.0.1"}
+    try:  # descobre o IP principal da máquina na rede (não envia dados)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("10.255.255.255", 1))
+            ips.add(sk.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        ips.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    return sorted(ips)
+
+
+def ensure_certificate():
+    """Cria um certificado autoassinado para o HTTPS da rede local (uma vez)."""
+    cert = os.path.join(CERT_DIR, "cert.pem")
+    key = os.path.join(CERT_DIR, "key.pem")
+    ips = local_ips()
+    stamp = os.path.join(CERT_DIR, "ips.txt")
+    if os.path.exists(cert) and os.path.exists(key) and os.path.exists(stamp):
+        with open(stamp, encoding="utf-8") as f:
+            if f.read() == ",".join(ips):
+                return cert, key
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    os.makedirs(CERT_DIR, exist_ok=True)
+    pkey = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Painel TV (rede local)")])
+    san = [x509.DNSName("localhost"), x509.DNSName(socket.gethostname())]
+    san += [x509.IPAddress(ipaddress.ip_address(ip)) for ip in ips]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name)
+        .public_key(pkey.public_key()).serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=3650))
+        .add_extension(x509.SubjectAlternativeName(san), critical=False)
+        .sign(pkey, hashes.SHA256())
+    )
+    with open(key, "wb") as f:
+        f.write(pkey.private_bytes(serialization.Encoding.PEM,
+                                   serialization.PrivateFormat.TraditionalOpenSSL,
+                                   serialization.NoEncryption()))
+    with open(cert, "wb") as f:
+        f.write(certificate.public_bytes(serialization.Encoding.PEM))
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(",".join(ips))
+    return cert, key
+
+
+def main():
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)  # evita log de cada consulta
+    # host 0.0.0.0 permite acessar de outros computadores da rede
+    servers = [("http", HTTP_PORT, make_server("0.0.0.0", HTTP_PORT, app, threaded=True))]
+    try:
+        cert, key = ensure_certificate()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        servers.append(("https", HTTPS_PORT,
+                        make_server("0.0.0.0", HTTPS_PORT, app, threaded=True, ssl_context=ctx)))
+    except ImportError:
+        print("! Pacote 'cryptography' não instalado: transmissão de tela desativada.")
+        print("  Rode: pip install -r requirements.txt")
+
+    ips = [ip for ip in local_ips() if not ip.startswith("127.")] or ["localhost"]
+    print("\nPainel TV rodando. Endereços na rede:")
+    for ip in ips:
+        print(f"  TV ............ http://{ip}:{HTTP_PORT}/")
+        print(f"  Administração . http://{ip}:{HTTP_PORT}/admin")
+        print(f"  Controle ...... http://{ip}:{HTTP_PORT}/controle")
+        if len(servers) > 1:
+            print(f"  Transmitir .... https://{ip}:{HTTPS_PORT}/transmitir")
+    print("\nCtrl+C para encerrar.\n")
+
+    for _, _, srv in servers[1:]:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        servers[0][2].serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    # host 0.0.0.0 permite acessar de outros aparelhos da rede (ex.: a TV)
-    app.run(host="0.0.0.0", port=port, debug=False)
+    main()

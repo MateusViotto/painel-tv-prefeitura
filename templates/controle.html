@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Controle · Painel TV</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Roboto, Arial, sans-serif; background: #f1f5f9; color: #0f172a; }
+  header { background: #0b1220; color: #fff; padding: 14px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  header a { color: #7dd3fc; text-decoration: none; font-size: 14px; }
+  main { max-width: 900px; margin: 20px auto; padding: 0 16px; display: grid; gap: 16px; }
+  .card { background: #fff; border-radius: 10px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { margin: 0 0 12px; font-size: 16px; }
+  .now { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .now .what { font-size: 20px; font-weight: 600; flex: 1; min-width: 200px; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 5px; color: #fff; margin-right: 6px; vertical-align: middle; }
+  .tag.live { background: #dc2626; } .tag.now { background: #2563eb; } .tag.paused { background: #ca8a04; } .tag.site { background: #16a34a; }
+  .muted { color: #64748b; font-size: 13px; }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  button, .btn { padding: 12px 18px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; font-size: 15px;
+    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 8px; }
+  button:hover, .btn:hover { background: #1d4ed8; }
+  button.ghost { background: #e2e8f0; color: #0f172a; } button.ghost:hover { background: #cbd5e1; }
+  button.warn { background: #ca8a04; } button.warn:hover { background: #a16207; }
+  button.danger { background: #dc2626; } button.danger:hover { background: #b91c1c; }
+  .btn.big { font-size: 17px; padding: 16px 22px; background: #dc2626; } .btn.big:hover { background: #b91c1c; }
+  .sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+  .sites button { justify-content: flex-start; background: #f1f5f9; color: #0f172a; text-align: left; }
+  .sites button:hover { background: #e2e8f0; } .sites button.on { background: #dcfce7; outline: 2px solid #16a34a; }
+  .row { display: grid; grid-template-columns: 2fr 1fr 110px auto; gap: 10px; align-items: end; }
+  label { font-size: 13px; color: #475569; display: block; margin-bottom: 4px; }
+  input { width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; }
+  @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Controle da TV</h1>
+  <a href="/admin">Administração</a>
+  <a href="/" target="_blank">Ver tela da TV ↗</a>
+  <a href="/logout">Sair</a>
+</header>
+<main>
+  <section class="card">
+    <h2>Agora na TV</h2>
+    <div class="now">
+      <div class="what" id="what">Carregando...</div>
+      <div class="muted" id="tvs"></div>
+    </div>
+    <div class="controls">
+      <button class="ghost" data-a="prev">⏮ Anterior</button>
+      <button class="warn" id="pauseBtn">⏸ Pausar</button>
+      <button class="ghost" data-a="next">Próximo ⏭</button>
+      <button class="danger" id="clearBtn" data-a="clear" style="display:none">⏹ Voltar para a rotação</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>📡 Transmitir a tela deste computador</h2>
+    <p class="muted" style="margin-top:0">Mostra ao vivo na TV uma janela (Excel, PowerPoint, PDF...), uma aba do navegador
+      ou a tela inteira deste computador.</p>
+    <a class="btn big" id="castLink" href="#">📡 Transmitir minha tela</a>
+  </section>
+
+  <section class="card">
+    <h2>Mostrar um site agora</h2>
+    <p class="muted" style="margin-top:0">Clique para exibir imediatamente (a rotação continua a partir dele).</p>
+    <div class="sites" id="sites"></div>
+  </section>
+
+  <section class="card">
+    <h2>Mostrar um link na TV</h2>
+    <form id="urlForm" class="row">
+      <div><label>Endereço</label><input id="url" placeholder="https://..." required></div>
+      <div><label>Nome (opcional)</label><input id="urlName"></div>
+      <div><label>Minutos (0 = até parar)</label><input id="minutes" type="number" min="0" value="0"></div>
+      <div><button type="submit">Mostrar</button></div>
+    </form>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const HTTPS_PORT = {{ https_port }};
+$("castLink").href = location.protocol === "https:" ? "/transmitir"
+  : `https://${location.hostname}:${HTTPS_PORT}/transmitir`;
+
+let st = null;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+  if (r.status === 401) { location.href = "/login?next=/controle"; throw new Error("login"); }
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error || "Erro");
+  return d;
+}
+
+function render() {
+  const ov = st.override;
+  const showing = st.tvs.length ? st.tvs[0].showing : null;
+  let html;
+  if (ov && ov.type === "stream") html = `<span class="tag live">AO VIVO</span>${esc(ov.name)}`;
+  else if (ov && ov.type === "url") html = `<span class="tag now">LINK</span>${esc(ov.name)}`
+      + (ov.until ? ` <span class="muted">(até ${new Date(ov.until * 1000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })})</span>` : "");
+  else if (showing) html = `<span class="tag ${st.paused ? "paused" : "site"}">${st.paused ? "PAUSADO" : "ROTAÇÃO"}</span>${esc(showing.name)}`;
+  else html = `<span class="muted">Nenhuma TV conectada</span>`;
+  $("what").innerHTML = html;
+  $("tvs").textContent = st.tvs.length === 1 ? "1 TV conectada" : `${st.tvs.length} TVs conectadas`;
+  $("pauseBtn").textContent = st.paused ? "▶ Continuar" : "⏸ Pausar";
+  $("clearBtn").style.display = ov ? "" : "none";
+  const curId = !ov && showing ? showing.id : null;
+  $("sites").innerHTML = st.sites.map(s =>
+    `<button data-id="${esc(s.id)}" class="${s.id === curId ? "on" : ""}">${esc(s.name)}</button>`).join("")
+    || `<span class="muted">Nenhum site ativo. Cadastre em Administração.</span>`;
+}
+
+async function refresh() {
+  try { st = await api("GET", "/api/control/status"); render(); } catch (e) {}
+}
+
+async function act(body) { try { st = Object.assign(st || {}, await api("POST", "/api/control", body)); } catch (e) { alert(e.message); } setTimeout(refresh, 400); }
+
+document.querySelectorAll("[data-a]").forEach(b => b.onclick = () => act({ action: b.dataset.a }));
+$("pauseBtn").onclick = () => act({ action: st && st.paused ? "resume" : "pause" });
+$("sites").onclick = e => { const b = e.target.closest("button[data-id]"); if (b) act({ action: "goto", id: b.dataset.id }); };
+$("urlForm").onsubmit = e => {
+  e.preventDefault();
+  act({ action: "show_url", url: $("url").value, name: $("urlName").value, minutes: $("minutes").value });
+};
+
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>
